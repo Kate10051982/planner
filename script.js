@@ -1,0 +1,365 @@
+'use strict';
+
+const week = document.querySelector('#week');
+const weekRange = document.querySelector('#week-range');
+const previousWeek = document.querySelector('#previous-week');
+const currentWeek = document.querySelector('#current-week');
+const nextWeek = document.querySelector('#next-week');
+const storageStatus = document.querySelector('#storage-status');
+const saveError = document.querySelector('#save-error');
+const dialog = document.querySelector('#task-dialog');
+const form = document.querySelector('#task-form');
+const dialogTitle = document.querySelector('#dialog-title');
+const dialogContext = document.querySelector('#dialog-context');
+const taskFields = document.querySelector('#task-fields');
+const titleInput = document.querySelector('#task-title');
+const noteInput = document.querySelector('#task-note');
+const moveFields = document.querySelector('#move-fields');
+const moveDate = document.querySelector('#move-date');
+const dialogError = document.querySelector('#dialog-error');
+const cancelButton = document.querySelector('#dialog-cancel');
+const confirmButton = document.querySelector('#dialog-confirm');
+
+const rangeFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+});
+const weekdayFormat = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', timeZone: 'UTC' });
+const monthFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const firstDate = '0001-01-01';
+const lastDate = '9999-12-31';
+const storageKey = 'weekly-planner-tasks-v1';
+const readError = 'Не удалось прочитать сохранённые задачи. Обнови страницу, чтобы повторить попытку.';
+const writeError = 'Не удалось сохранить изменение. Попробуй ещё раз.';
+const busyMessage = 'Планировщик редактируется в другой вкладке. Закрой её и обнови эту страницу.';
+
+let tasks = [];
+let editing = false;
+let storageSession;
+let dialogAction;
+
+function dateKey(date) {
+  return date.toISOString().split('T')[0];
+}
+
+function isCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+      value < firstDate || value > lastDate) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && dateKey(date) === value;
+}
+
+function getToday() {
+  const now = new Date();
+  const date = new Date(0);
+  date.setUTCFullYear(now.getFullYear(), now.getMonth(), now.getDate());
+  return date;
+}
+
+// Use UTC arithmetic for calendar days, without converting a chosen day to local time.
+function addDays(date, amount) {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + amount);
+  return result;
+}
+
+function mondayOf(date) {
+  return addDays(date, -((date.getUTCDay() + 6) % 7));
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(text, className, onClick) {
+  const node = element('button', className, text);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+function showMessage(node, message) {
+  node.textContent = message;
+  node.hidden = !message;
+}
+
+function readTasks() {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    const list = stored === null ? [] : JSON.parse(stored);
+    if (!Array.isArray(list) || !list.every(task =>
+      task && typeof task.id === 'string' && task.id !== '' &&
+      isCalendarDate(task.date) && typeof task.title === 'string' && task.title.trim() &&
+      typeof task.note === 'string' && typeof task.done === 'boolean'
+    ) || new Set(list.map(task => task.id)).size !== list.length) {
+      throw new Error('Invalid task list');
+    }
+    tasks = list;
+    return true;
+  } catch {
+    showMessage(storageStatus, readError);
+    return false;
+  }
+}
+
+async function connectStorage() {
+  const session = {};
+  storageSession = session;
+  editing = false;
+  showMessage(storageStatus, 'Загружаем задачи…');
+  renderWeek();
+
+  try {
+    await navigator.locks.request(storageKey, { ifAvailable: true }, lock => {
+      if (storageSession !== session) return;
+      const loaded = readTasks();
+      editing = Boolean(lock && loaded);
+      if (loaded) showMessage(storageStatus, lock ? '' : busyMessage);
+      renderWeek();
+      if (editing) {
+        // Keep the exclusive lock until the page gives up editing.
+        return new Promise(resolve => { session.release = resolve; });
+      }
+    });
+  } catch {
+    if (storageSession !== session) return;
+    editing = false;
+    if (readTasks()) {
+      showMessage(storageStatus, 'Этот браузер не смог включить безопасное редактирование. Можно только просматривать задачи.');
+    }
+    renderWeek();
+  }
+}
+
+function saveTasks(list, errorTarget) {
+  if (!editing) return false;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(list));
+  } catch {
+    showMessage(errorTarget, writeError);
+    return false;
+  }
+  tasks = list;
+  showMessage(saveError, '');
+  return true;
+}
+
+window.addEventListener('pagehide', () => {
+  editing = false;
+  storageSession?.release?.();
+  storageSession = undefined;
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    if (dialog.open) dialog.close();
+    connectStorage();
+  }
+});
+
+let monday = mondayOf(getToday());
+
+function renderWeek() {
+  const today = dateKey(getToday());
+  const sunday = addDays(monday, 6);
+  weekRange.textContent = rangeFormat.formatRange(monday, sunday);
+  previousWeek.disabled = dateKey(monday) === firstDate;
+  nextWeek.disabled = sunday.getUTCFullYear() >= 10000;
+
+  const days = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const date = addDays(monday, offset);
+    days.push(renderDay(date, dateKey(date) === today));
+  }
+  week.replaceChildren(...days);
+}
+
+function renderDay(date, isToday) {
+  const key = dateKey(date);
+  const day = element('section', 'day');
+  const header = element('header', 'day-header');
+  const weekday = weekdayFormat.format(date);
+  const heading = element('h3', 'day-name', weekday[0].toUpperCase() + weekday.slice(1));
+  heading.id = 'day-' + key;
+  day.setAttribute('aria-labelledby', heading.id);
+
+  const dayDate = element('time', 'day-date');
+  dayDate.dateTime = key;
+  dayDate.append(
+    element('span', 'day-number', String(date.getUTCDate())),
+    element('span', '', monthFormat.formatToParts(date).find(part => part.type === 'month').value)
+  );
+  header.append(heading, dayDate);
+  if (isToday) {
+    day.setAttribute('aria-current', 'date');
+    header.append(element('span', 'today-label', 'Сегодня'));
+  }
+  day.append(header);
+
+  const dayTasks = tasks.filter(task => task.date === key);
+  if (dayTasks.length) {
+    const list = element('ul', 'task-list');
+    list.append(...dayTasks.map(renderTask));
+    day.append(list);
+  }
+  const add = button('+ Добавить', 'add-task', () => openEditor(key));
+  add.id = 'add-' + key;
+  add.setAttribute('aria-label', 'Добавить задачу, ' + rangeFormat.format(date));
+  add.disabled = !editing || !isCalendarDate(key);
+  day.append(add);
+  return day;
+}
+
+function renderTask(task) {
+  const card = element('li', task.done ? 'task-card is-done' : 'task-card');
+  const checkLabel = element('label', 'task-check');
+  const checkbox = element('input');
+  checkbox.type = 'checkbox';
+  checkbox.id = 'check-' + task.id;
+  checkbox.checked = task.done;
+  checkbox.disabled = !editing;
+  checkbox.addEventListener('change', () => {
+    const updated = tasks.map(item => item.id === task.id ? { ...item, done: checkbox.checked } : item);
+    if (saveTasks(updated, saveError)) {
+      renderWeek();
+      document.getElementById(checkbox.id)?.focus();
+    } else {
+      checkbox.checked = task.done;
+    }
+  });
+  checkLabel.append(checkbox, element('span', 'task-title', task.title));
+  card.append(checkLabel);
+  if (task.note.trim()) card.append(element('p', 'task-note', task.note));
+
+  if (editing) {
+    const actions = element('div', 'task-actions');
+    const edit = button('Изменить', '', () => openEditor(task.date, task));
+    edit.id = 'edit-' + task.id;
+    edit.setAttribute('aria-label', 'Изменить задачу «' + task.title + '»');
+    const move = button('Перенести', '', () => openMove(task));
+    move.id = 'move-' + task.id;
+    move.setAttribute('aria-label', 'Перенести задачу «' + task.title + '»');
+    const remove = button('Удалить', '', () => confirmDelete(task));
+    remove.setAttribute('aria-label', 'Удалить задачу «' + task.title + '»');
+    actions.append(edit, move, remove);
+    card.append(actions);
+  }
+  return card;
+}
+
+function openDialog({ title, context, actionLabel, fields, focus, onSubmit }) {
+  dialogTitle.textContent = title;
+  showMessage(dialogContext, context);
+  showMessage(dialogError, '');
+  titleInput.removeAttribute('aria-invalid');
+  moveDate.removeAttribute('aria-invalid');
+  taskFields.hidden = fields !== taskFields;
+  moveFields.hidden = fields !== moveFields;
+  confirmButton.textContent = actionLabel;
+  dialogAction = onSubmit;
+  dialog.showModal();
+  focus.focus();
+}
+
+function showFieldError(input, message) {
+  input.setAttribute('aria-invalid', 'true');
+  showMessage(dialogError, message);
+  input.focus();
+}
+
+function finishTaskAction(list, focusId, weekStart = monday) {
+  if (!saveTasks(list, dialogError)) return;
+  dialog.close();
+  monday = weekStart;
+  renderWeek();
+  document.getElementById(focusId)?.focus();
+}
+
+function openEditor(date, task) {
+  titleInput.value = task?.title ?? '';
+  noteInput.value = task?.note ?? '';
+  openDialog({
+    title: task ? 'Изменить задачу' : 'Добавить задачу',
+    context: rangeFormat.format(new Date(date + 'T00:00:00Z')),
+    actionLabel: 'Сохранить',
+    fields: taskFields,
+    focus: titleInput,
+    onSubmit() {
+      const title = titleInput.value.trim();
+      if (!title) {
+        showFieldError(titleInput, 'Введи название задачи.');
+        return;
+      }
+      const note = noteInput.value;
+      if (task) {
+        const list = tasks.map(item => item.id === task.id ? { ...item, title, note } : item);
+        finishTaskAction(list, 'edit-' + task.id);
+      } else {
+        const added = { id: crypto.randomUUID(), date, title, note, done: false };
+        finishTaskAction([...tasks, added], 'add-' + date);
+      }
+    }
+  });
+}
+
+function openMove(task) {
+  moveDate.value = task.date;
+  openDialog({
+    title: 'Перенести задачу',
+    context: '«' + task.title + '»',
+    actionLabel: 'Перенести',
+    fields: moveFields,
+    focus: moveDate,
+    onSubmit() {
+      const date = moveDate.value;
+      if (!moveDate.validity.valid || !isCalendarDate(date)) {
+        showFieldError(moveDate, 'Выбери корректную дату.');
+        return;
+      }
+      if (date === task.date) {
+        dialog.close();
+        return;
+      }
+      const list = [...tasks.filter(item => item.id !== task.id), { ...task, date }];
+      finishTaskAction(list, 'move-' + task.id, mondayOf(new Date(date + 'T00:00:00Z')));
+    }
+  });
+}
+
+function confirmDelete(task) {
+  openDialog({
+    title: 'Удалить задачу?',
+    context: '«' + task.title + '»',
+    actionLabel: 'Удалить',
+    focus: cancelButton,
+    onSubmit() {
+      finishTaskAction(tasks.filter(item => item.id !== task.id), 'add-' + task.date);
+    }
+  });
+}
+
+cancelButton.addEventListener('click', () => dialog.close());
+form.addEventListener('input', event => {
+  event.target.removeAttribute('aria-invalid');
+  showMessage(dialogError, '');
+});
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  if (editing && dialog.open) dialogAction();
+});
+
+previousWeek.addEventListener('click', () => {
+  monday = addDays(monday, -7);
+  renderWeek();
+});
+nextWeek.addEventListener('click', () => {
+  monday = addDays(monday, 7);
+  renderWeek();
+});
+currentWeek.addEventListener('click', () => {
+  monday = mondayOf(getToday());
+  renderWeek();
+});
+
+connectStorage();

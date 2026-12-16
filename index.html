@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Планировщик недели</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <main class="planner">
+    <header class="page-header">
+      <h1>Планировщик недели</h1>
+    </header>
+
+    <div class="week-header">
+      <h2 id="week-range" aria-live="polite"></h2>
+      <nav class="week-navigation" aria-label="Навигация по неделям">
+        <button id="previous-week" type="button" aria-label="Предыдущая неделя">←</button>
+        <button id="current-week" type="button">Сегодня</button>
+        <button id="next-week" type="button" aria-label="Следующая неделя">→</button>
+      </nav>
+    </div>
+
+    <p id="storage-status" class="notice" role="status" hidden></p>
+    <p id="save-error" class="notice error" role="alert" hidden></p>
+    <div id="week" class="week" aria-labelledby="week-range"></div>
+    <noscript><p class="notice">Включи JavaScript, чтобы пользоваться планировщиком.</p></noscript>
+  </main>
+
+  <dialog id="task-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-context">
+    <form id="task-form" novalidate>
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-context" class="dialog-context" hidden></p>
+      <div id="task-fields" class="dialog-fields" hidden>
+        <label for="task-title">Название</label>
+        <input id="task-title" type="text" required aria-describedby="dialog-error">
+        <label for="task-note">Заметка <span class="optional">(по желанию)</span></label>
+        <textarea id="task-note" rows="4"></textarea>
+      </div>
+      <div id="move-fields" class="dialog-fields" hidden>
+        <label for="move-date">Новая дата</label>
+        <input id="move-date" type="date" min="0001-01-01" max="9999-12-31" required aria-describedby="dialog-error">
+      </div>
+      <p id="dialog-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="dialog-cancel" type="button">Отмена</button>
+        <button id="dialog-confirm" type="submit" class="primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
