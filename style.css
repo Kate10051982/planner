@@ -1,6 +1,8 @@
 :root {
   color-scheme: light;
-  font-family: system-ui, sans-serif;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Aptos Display", var(--font-ui);
+  font-family: var(--font-ui);
   color: #382729;
   background: #fcf8f5;
   line-height: 1.5;
@@ -25,21 +27,43 @@ body { margin: 0; }
 }
 
 .page-header {
-  padding-block: clamp(0.5rem, 2vw, 1.5rem) clamp(1rem, 3vw, 2.25rem);
-  border-bottom: 1px solid #dfc4a8;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid #e5c6ba;
+  border-radius: 1.25rem;
+  background: var(--paper);
+}
+
+.page-title {
+  display: flex;
+  align-items: center;
+  padding: clamp(1rem, 3vw, 2.75rem);
+  background: linear-gradient(145deg, #f9e2e8, #fff5e9);
+}
+
+.page-illustration {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 2;
+  object-fit: cover;
 }
 
 h1, h2, h3, p { margin: 0; }
 
 h1, .week-header h2, .day-number, dialog h2 {
-  font-family: Georgia, serif;
-  font-weight: 400;
+  font-family: var(--font-display);
+  font-weight: 650;
   line-height: 1.1;
 }
 
 h1 {
-  font-size: clamp(2.1rem, 5vw, 4.25rem);
-  letter-spacing: -0.035em;
+  font-size: clamp(1.75rem, 3.8vw, 4rem);
+  font-weight: 720;
+  letter-spacing: -0.045em;
+  color: #4d2b36;
+  overflow-wrap: anywhere;
 }
 
 .week-header {
@@ -118,7 +142,7 @@ button:disabled { cursor: default; opacity: 0.58; }
   font-size: 0.8rem;
 }
 
-.day-number { color: var(--ink); font-size: 1.85rem; }
+.day-number { color: var(--ink); font-size: 1.85rem; font-variant-numeric: tabular-nums; }
 .day[aria-current="date"] { border-color: var(--gold); background: #fff5ef; }
 .today-label { color: var(--rose-dark); font-size: 0.75rem; font-weight: 650; }
 
@@ -233,6 +257,10 @@ dialog h2 { font-size: 1.8rem; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.45rem; margin-top: 1rem; }
 .primary { border-color: var(--rose); background: var(--rose); color: #fff; }
 .primary:hover:not(:disabled) { background: var(--rose-dark); }
+
+@media (min-width: 45rem) {
+  .page-header { grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.65fr); }
+}
 
 @media (min-width: 67rem) {
   .week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
