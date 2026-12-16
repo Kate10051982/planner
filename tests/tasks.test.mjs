@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempDisposable } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 
@@ -10,14 +13,17 @@ const dialog = '#task-dialog';
 const confirm = '#dialog-confirm';
 const cancel = '#dialog-cancel';
 const oldTask = { id: 'old', date: '2025-01-06', title: 'Старая задача', note: '', done: false };
+const testDate = new Date('2025-01-08T12:00:00Z');
+const executablePath = process.env.PLANNER_BROWSER;
+const launchOptions = {
+  ...(executablePath ? { executablePath } : { channel: 'chrome' }),
+  headless: process.env.PLANNER_HEADED !== '1',
+  timeout: 25_000
+};
 let browser;
 
 before(async () => {
-  const executablePath = process.env.PLANNER_BROWSER;
-  browser = await chromium.launch({
-    ...(executablePath ? { executablePath } : { channel: 'chrome' }),
-    timeout: 20_000
-  });
+  browser = await chromium.launch(launchOptions);
 });
 
 after(async () => {
@@ -28,10 +34,10 @@ async function openPlanner(t, { context, fault, stored } = {}) {
   if (!context) {
     context = await browser.newContext({ timezoneId: 'Europe/Moscow' });
     t.after(() => context.close());
+    await context.clock.setFixedTime(testDate);
   }
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
-  await page.clock.setFixedTime(new Date('2025-01-08T12:00:00Z'));
   if (fault || stored) {
     await page.addInitScript(({ fault, stored, storageKey }) => {
       // Reopening the page restores the real APIs and leaves stored data in place.
@@ -185,6 +191,7 @@ test('Ошибка записи сохраняет прежние задачи �
 test('Две вкладки не пишут одновременно, вторая подхватывает последнюю запись', async t => {
   const context = await browser.newContext({ timezoneId: 'Europe/Moscow' });
   t.after(() => context.close());
+  await context.clock.setFixedTime(testDate);
   const first = await openPlanner(t, { context });
   await addTask(first, { title: 'Первая запись' });
   const second = await openPlanner(t, { context });
@@ -198,4 +205,126 @@ test('Две вкладки не пишут одновременно, втора
   await addTask(second, { title: 'Запись во второй вкладке' });
   assert.deepEqual(await readCards(second), [card('Первая запись'), card('Последняя запись'),
     card('Запись во второй вкладке')]);
+});
+
+test('Перенос сохраняет данные задачи и добавляет её в конец дня', async t => {
+  const page = await openPlanner(t);
+  const remaining = card('Остаётся на понедельник');
+  const moved = card('Встреча', { time: '10:15', note: 'В офисе', done: true });
+  const nearby = card('Задача среды', { date: '2025-01-08' });
+  const distant = card('Задача будущей недели', { date: '2025-01-15' });
+  await addTask(page, remaining);
+  await addTask(page, moved);
+  await page.locator('.task-card').filter({ hasText: moved.title }).getByRole('checkbox').check();
+  await addTask(page, { ...nearby, day: '#add-2025-01-08' });
+  await page.locator('#next-week').click();
+  await addTask(page, { ...distant, day: '#add-2025-01-15' });
+  await page.locator('#current-week').click();
+
+  const move = page.locator('.task-card').filter({ hasText: moved.title }).getByRole('button', { name: /Перенести/ });
+  const date = page.getByLabel('Новая дата');
+  await move.click();
+  assert.equal(await date.inputValue(), moved.date);
+  await date.fill(nearby.date);
+  await page.locator(confirm).click();
+  assert.deepEqual(await readCards(page), [remaining, nearby, { ...moved, date: nearby.date }]);
+
+  await move.click();
+  await date.fill(distant.date);
+  await page.locator(confirm).click();
+  const expected = [distant, { ...moved, date: distant.date }];
+  assert.deepEqual(await readCards(page), expected);
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(page), [remaining, nearby]);
+  await page.locator('#next-week').click();
+  assert.deepEqual(await readCards(page), expected);
+});
+
+test('Пустая и недопустимая даты, отмена и перенос на ту же дату не меняют задачи', async t => {
+  const page = await openPlanner(t, { stored: JSON.stringify([oldTask]) });
+  await addTask(page, { title: 'Вторая задача' });
+  await page.locator('#move-old').click();
+  const date = page.getByLabel('Новая дата');
+  const expected = await readCards(page);
+  for (const invalid of ['', '10000-01-01']) {
+    await date.fill(invalid);
+    await page.locator(confirm).click();
+    assert.ok(await page.locator(dialog).isVisible());
+    assert.ok(await page.locator('#dialog-error').isVisible());
+    assert.deepEqual(await readCards(page), expected);
+  }
+  await date.fill('2025-01-15');
+  await page.locator(cancel).click();
+  assert.deepEqual(await readCards(page), expected);
+  await page.locator('#move-old').click();
+  await page.locator(confirm).click();
+  assert.ok(await page.locator(dialog).isHidden());
+  assert.deepEqual(await readCards(page), expected);
+});
+
+async function tabTo(page, target) {
+  for (let step = 0; step < 8; step += 1) {
+    if (await target.evaluate(node => node === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  assert.fail(`Элемент недоступен клавишей Tab: ${target}`);
+}
+
+test('Задачу можно создать и перенести с клавиатуры', async t => {
+  const page = await openPlanner(t);
+  await page.locator(firstDay).press('Enter');
+  const title = page.getByRole('textbox', { name: 'Название' });
+  assert.ok(await title.evaluate(input => input === document.activeElement));
+  await page.keyboard.type('Keyboard task');
+  await tabTo(page, page.getByLabel(/Время/));
+  await tabTo(page, page.getByRole('textbox', { name: /Заметка/ }));
+  await page.getByRole('button', { name: 'Сохранить' }).press('Enter');
+  await page.getByRole('button', { name: /Перенести.*Keyboard task/ }).press('Enter');
+  const date = page.getByLabel('Новая дата');
+  assert.ok(await date.evaluate(input => input === document.activeElement));
+  const picker = page.getByRole('button', { name: 'Открыть календарь' });
+  await tabTo(page, picker);
+  await picker.press('Enter');
+  await page.locator('#move-date:open').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  assert.equal(await date.inputValue(), '2025-01-07');
+  await page.getByRole('dialog').getByRole('button', { name: 'Перенести', exact: true }).press('Enter');
+  assert.deepEqual(await readCards(page), [card('Keyboard task', { date: '2025-01-07' })]);
+});
+
+test('При одновременном старте запись доступна одной вкладке, после выхода задачи сохраняются', async () => {
+  await using profile = await mkdtempDisposable(join(tmpdir(), 'planner-restart-'));
+  const options = { ...launchOptions, timezoneId: 'Europe/Moscow' };
+  const context = await chromium.launchPersistentContext(profile.path, options);
+  const expected = [card('Первая', { note: 'Заметка', time: '19:40', done: true }), card('Вторая')];
+  try {
+    await context.clock.setFixedTime(testDate);
+    const [first, second] = await Promise.all([openPlanner(null, { context }), openPlanner(null, { context })]);
+    const delays = { timeout: 5_000 };
+    const winner = await Promise.any([first, second].map(page =>
+      page.locator(`${firstDay}:enabled`).waitFor(delays).then(() => page)));
+    const reader = winner === first ? second : first;
+    await reader.locator('#storage-status').waitFor();
+    assert.equal(await reader.locator('.add-task:enabled').count(), 0);
+    await addTask(winner, expected[0]);
+    await winner.getByRole('checkbox', { name: 'Первая' }).check();
+    await winner.close();
+    await reader.reload();
+    await addTask(reader, expected[1]);
+    assert.deepEqual(await readCards(reader), expected);
+    await reader.close();
+  } finally {
+    await context.close();
+  }
+  const reopened = await chromium.launchPersistentContext(profile.path, options);
+  try {
+    await reopened.clock.setFixedTime(testDate);
+    const page = await openPlanner(null, { context: reopened });
+    await page.locator(`${firstDay}:enabled`).waitFor();
+    assert.deepEqual(await readCards(page), expected);
+  } finally {
+    await reopened.close();
+  }
 });

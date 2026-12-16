@@ -17,6 +17,7 @@ const timeInput = document.querySelector('#task-time');
 const noteInput = document.querySelector('#task-note');
 const moveFields = document.querySelector('#move-fields');
 const moveDate = document.querySelector('#move-date');
+const openDatePicker = document.querySelector('#open-date-picker');
 const dialogError = document.querySelector('#dialog-error');
 const cancelButton = document.querySelector('#dialog-cancel');
 const confirmButton = document.querySelector('#dialog-confirm');
@@ -358,6 +359,10 @@ function confirmDelete(task) {
 }
 
 cancelButton.addEventListener('click', () => dialog.close());
+if (typeof moveDate.showPicker === 'function') {
+  openDatePicker.hidden = false;
+  openDatePicker.addEventListener('click', () => moveDate.showPicker());
+}
 form.addEventListener('input', event => {
   event.target.removeAttribute('aria-invalid');
   showMessage(dialogError, '');
