@@ -42,6 +42,9 @@ body { margin: 0; }
   display: block;
   width: 100%;
   height: auto;
+  max-height: min(27vw, 20rem);
+  object-fit: cover;
+  object-position: center 48%;
 }
 
 h1, h2, h3, p { margin: 0; }
