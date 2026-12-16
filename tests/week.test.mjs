@@ -19,11 +19,12 @@ after(async () => {
 });
 
 async function openPlanner(t, options = {}) {
-  const { instant, ...pageOptions } = options;
+  const { instant, clockTime, ...pageOptions } = options;
   const page = await browser.newPage(pageOptions);
   t.after(() => page.close());
 
   if (instant) await page.clock.setFixedTime(new Date(instant));
+  if (clockTime) await page.clock.install({ time: new Date(clockTime) });
   await page.goto(plannerUrl);
   return page;
 }
@@ -88,6 +89,42 @@ test('Неделя включает 29 февраля и дни следующе
     '2024-02-26', '2024-02-27', '2024-02-28', '2024-02-29',
     '2024-03-01', '2024-03-02', '2024-03-03'
   ], '2024-02-29');
+});
+
+test('После полуночи метка переходит на новый день без потери фокуса', async t => {
+  const page = await openPlanner(t, {
+    timezoneId: 'Europe/Moscow',
+    clockTime: '2025-01-11T20:59:00Z'
+  });
+  const currentDay = page.locator('#week [aria-current="date"]');
+  assert.equal(await currentDay.locator('time').getAttribute('datetime'), '2025-01-11');
+  const add = page.locator('#add-2025-01-11:enabled');
+  await add.focus();
+
+  await page.clock.fastForward(61_000);
+
+  assert.equal(await currentDay.locator('time').getAttribute('datetime'), '2025-01-12');
+  assert.equal(await page.locator('#week .today-label:visible').count(), 1);
+  assert.ok(await add.evaluate(button => document.activeElement === button));
+});
+
+test('После возврата во вкладку метка обновляется, а открытая неделя сохраняется', async t => {
+  const page = await openPlanner(t, {
+    timezoneId: 'Europe/Moscow',
+    instant: '2025-01-12T20:59:00Z'
+  });
+  const dates = page.locator('#week .day-date');
+  const currentDay = page.locator('#week [aria-current="date"]');
+  assert.equal(await currentDay.locator('time').getAttribute('datetime'), '2025-01-12');
+
+  await page.clock.setFixedTime(new Date('2025-01-12T21:01:00Z'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+  assert.equal(await dates.first().getAttribute('datetime'), '2025-01-06');
+  assert.equal(await currentDay.count(), 0);
+  assert.equal(await page.locator('#week .today-label:visible').count(), 0);
+  await page.locator('#current-week').click();
+  assert.equal(await currentDay.locator('time').getAttribute('datetime'), '2025-01-13');
 });
 
 for (const { width, isMobile } of [

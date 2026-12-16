@@ -33,11 +33,14 @@ const storageKey = 'weekly-planner-tasks-v1';
 const readError = 'Не удалось прочитать сохранённые задачи. Обнови страницу, чтобы повторить попытку.';
 const writeError = 'Не удалось сохранить изменение. Попробуй ещё раз.';
 const busyMessage = 'Планировщик редактируется в другой вкладке. Закрой её и обнови эту страницу.';
+const unsupportedLock = 'Блокировка редактирования (Web Locks) недоступна в этом браузере или режиме открытия. Задачи можно просматривать. Для редактирования открой планировщик в поддерживаемом браузере.';
+const lockRequestError = 'Не удалось получить блокировку редактирования. Задачи можно просматривать. Обнови страницу, чтобы повторить попытку.';
 
 let tasks = [];
 let editing = false;
 let storageSession;
 let dialogAction;
+let midnightTimer;
 
 function dateKey(date) {
   return date.toISOString().split('T')[0];
@@ -54,8 +57,7 @@ function isTaskTime(value) {
   return typeof value === 'string' && (value === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
 }
 
-function getToday() {
-  const now = new Date();
+function getToday(now = new Date()) {
   const date = new Date(0);
   date.setUTCFullYear(now.getFullYear(), now.getMonth(), now.getDate());
   return date;
@@ -118,8 +120,20 @@ async function connectStorage() {
   showMessage(storageStatus, 'Загружаем задачи…');
   renderWeek();
 
+  function readOnly(message) {
+    if (storageSession !== session) return;
+    editing = false;
+    if (readTasks()) showMessage(storageStatus, message);
+    renderWeek();
+  }
+
   try {
-    await navigator.locks.request(storageKey, { ifAvailable: true }, lock => {
+    const locks = navigator.locks;
+    if (typeof locks?.request !== 'function') {
+      readOnly(unsupportedLock);
+      return;
+    }
+    await locks.request(storageKey, { ifAvailable: true }, lock => {
       if (storageSession !== session) return;
       const loaded = readTasks();
       editing = Boolean(lock && loaded);
@@ -131,12 +145,7 @@ async function connectStorage() {
       }
     });
   } catch {
-    if (storageSession !== session) return;
-    editing = false;
-    if (readTasks()) {
-      showMessage(storageStatus, 'Этот браузер не смог включить безопасное редактирование. Можно только просматривать задачи.');
-    }
-    renderWeek();
+    readOnly(lockRequestError);
   }
 }
 
@@ -154,21 +163,45 @@ function saveTasks(list, errorTarget) {
 }
 
 window.addEventListener('pagehide', () => {
+  clearTimeout(midnightTimer);
   editing = false;
   storageSession?.release?.();
   storageSession = undefined;
 });
 window.addEventListener('pageshow', event => {
+  scheduleTodayUpdate();
   if (event.persisted) {
     if (dialog.open) dialog.close();
     connectStorage();
   }
 });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) scheduleTodayUpdate();
+});
 
 let monday = mondayOf(getToday());
 
+function updateTodayMarker(now) {
+  const today = dateKey(getToday(now));
+  for (const day of week.children) {
+    const isToday = day.querySelector('.day-date').dateTime === today;
+    if (isToday) day.setAttribute('aria-current', 'date');
+    else day.removeAttribute('aria-current');
+    day.querySelector('.today-label').hidden = !isToday;
+  }
+}
+
+function scheduleTodayUpdate() {
+  clearTimeout(midnightTimer);
+  const now = new Date();
+  updateTodayMarker(now);
+
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  midnightTimer = setTimeout(scheduleTodayUpdate, midnight - now);
+}
+
 function renderWeek() {
-  const today = dateKey(getToday());
   const sunday = addDays(monday, 6);
   weekRange.textContent = rangeFormat.formatRange(monday, sunday);
   previousWeek.disabled = dateKey(monday) === firstDate;
@@ -177,12 +210,13 @@ function renderWeek() {
   const days = [];
   for (let offset = 0; offset < 7; offset += 1) {
     const date = addDays(monday, offset);
-    days.push(renderDay(date, dateKey(date) === today));
+    days.push(renderDay(date));
   }
   week.replaceChildren(...days);
+  updateTodayMarker();
 }
 
-function renderDay(date, isToday) {
+function renderDay(date) {
   const key = dateKey(date);
   const day = element('section', 'day');
   const header = element('header', 'day-header');
@@ -197,11 +231,9 @@ function renderDay(date, isToday) {
     element('span', 'day-number', String(date.getUTCDate())),
     element('span', '', monthFormat.formatToParts(date).find(part => part.type === 'month').value)
   );
-  header.append(heading, dayDate);
-  if (isToday) {
-    day.setAttribute('aria-current', 'date');
-    header.append(element('span', 'today-label', 'Сегодня'));
-  }
+  const todayLabel = element('span', 'today-label', 'Сегодня');
+  todayLabel.hidden = true;
+  header.append(heading, dayDate, todayLabel);
   day.append(header);
 
   const dayTasks = tasks.filter(task => task.date === key);

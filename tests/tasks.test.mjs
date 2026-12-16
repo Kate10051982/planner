@@ -51,6 +51,9 @@ async function openPlanner(t, { context, fault, stored } = {}) {
         Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };
       }
       if (fault === 'lock') Object.defineProperty(navigator, 'locks', { value: undefined });
+      if (fault === 'lock-rejected') {
+        navigator.locks.request = () => Promise.reject(new DOMException('Lock request failed', 'AbortError'));
+      }
     }, { fault, stored, storageKey });
   }
   await page.goto(plannerUrl);
@@ -149,18 +152,19 @@ test('Редактирование и отметка сохраняют поря
 for (const { fault, stored, label } of [
   { fault: 'read', stored: JSON.stringify([oldTask]), label: 'Отказ чтения' },
   { stored: JSON.stringify([{ ...oldTask, done: 'нет' }]), label: 'Повреждённые данные' },
-  { fault: 'lock', stored: JSON.stringify([oldTask]), label: 'Недоступная блокировка' }
+  { fault: 'lock', stored: JSON.stringify([oldTask]), label: 'Браузер без поддержки блокировки' },
+  { fault: 'lock-rejected', stored: JSON.stringify([oldTask]), label: 'Ошибка запроса блокировки' }
 ]) {
   test(`${label}: редактирование доступно только после восстановления`, async t => {
     const page = await openPlanner(t, { fault, stored });
+    if (fault?.startsWith('lock')) {
+      await page.locator('.task-card').waitFor();
+      assert.deepEqual(await readCards(page), [card(oldTask.title)]);
+    }
     await page.locator('#storage-status').waitFor();
     assert.equal(await page.locator('.add-task:disabled').count(), 7);
     assert.equal(await page.locator('.task-actions button, .task-card input:enabled').count(), 0);
     assert.equal(await page.evaluate(key => localStorage[key], storageKey), stored);
-    if (fault === 'lock') {
-      await page.locator('.task-card').waitFor();
-      assert.deepEqual(await readCards(page), [card(oldTask.title)]);
-    }
     if (!fault) {
       await page.evaluate(({ key, stored }) => localStorage.setItem(key, stored),
         { key: storageKey, stored: JSON.stringify([oldTask]) });
