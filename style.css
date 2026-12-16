@@ -169,6 +169,14 @@ button:disabled { cursor: default; opacity: 0.58; }
 }
 
 .task-title { font-size: 0.9rem; font-weight: 650; overflow-wrap: anywhere; }
+.task-time {
+  display: inline-block;
+  margin-bottom: 0.25rem;
+  color: var(--rose-dark);
+  font-size: 0.82rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .task-note { color: var(--muted); font-size: 0.82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-actions { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.25rem; }
 

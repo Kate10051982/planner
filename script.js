@@ -13,6 +13,7 @@ const dialogTitle = document.querySelector('#dialog-title');
 const dialogContext = document.querySelector('#dialog-context');
 const taskFields = document.querySelector('#task-fields');
 const titleInput = document.querySelector('#task-title');
+const timeInput = document.querySelector('#task-time');
 const noteInput = document.querySelector('#task-note');
 const moveFields = document.querySelector('#move-fields');
 const moveDate = document.querySelector('#move-date');
@@ -46,6 +47,10 @@ function isCalendarDate(value) {
       value < firstDate || value > lastDate) return false;
   const date = new Date(value + 'T00:00:00Z');
   return Number.isFinite(date.getTime()) && dateKey(date) === value;
+}
+
+function isTaskTime(value) {
+  return typeof value === 'string' && (value === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
 }
 
 function getToday() {
@@ -92,7 +97,8 @@ function readTasks() {
     if (!Array.isArray(list) || !list.every(task =>
       task && typeof task.id === 'string' && task.id !== '' &&
       isCalendarDate(task.date) && typeof task.title === 'string' && task.title.trim() &&
-      typeof task.note === 'string' && typeof task.done === 'boolean'
+      typeof task.note === 'string' && typeof task.done === 'boolean' &&
+      (task.time === undefined || isTaskTime(task.time))
     ) || new Set(list.map(task => task.id)).size !== list.length) {
       throw new Error('Invalid task list');
     }
@@ -230,6 +236,11 @@ function renderTask(task) {
   });
   checkLabel.append(checkbox, element('span', 'task-title', task.title));
   card.append(checkLabel);
+  if (task.time) {
+    const time = element('time', 'task-time', task.time);
+    time.dateTime = task.time;
+    card.append(time);
+  }
   if (task.note.trim()) card.append(element('p', 'task-note', task.note));
 
   if (editing) {
@@ -253,6 +264,7 @@ function openDialog({ title, context, actionLabel, fields, focus, onSubmit }) {
   showMessage(dialogContext, context);
   showMessage(dialogError, '');
   titleInput.removeAttribute('aria-invalid');
+  timeInput.removeAttribute('aria-invalid');
   moveDate.removeAttribute('aria-invalid');
   taskFields.hidden = fields !== taskFields;
   moveFields.hidden = fields !== moveFields;
@@ -278,6 +290,7 @@ function finishTaskAction(list, focusId, weekStart = monday) {
 
 function openEditor(date, task) {
   titleInput.value = task?.title ?? '';
+  timeInput.value = task?.time ?? '';
   noteInput.value = task?.note ?? '';
   openDialog({
     title: task ? 'Изменить задачу' : 'Добавить задачу',
@@ -291,12 +304,17 @@ function openEditor(date, task) {
         showFieldError(titleInput, 'Введи название задачи.');
         return;
       }
+      const time = timeInput.value;
+      if (!timeInput.validity.valid || !isTaskTime(time)) {
+        showFieldError(timeInput, 'Укажи корректное время или оставь поле пустым.');
+        return;
+      }
       const note = noteInput.value;
       if (task) {
-        const list = tasks.map(item => item.id === task.id ? { ...item, title, note } : item);
+        const list = tasks.map(item => item.id === task.id ? { ...item, title, time, note } : item);
         finishTaskAction(list, 'edit-' + task.id);
       } else {
-        const added = { id: crypto.randomUUID(), date, title, note, done: false };
+        const added = { id: crypto.randomUUID(), date, title, time, note, done: false };
         finishTaskAction([...tasks, added], 'add-' + date);
       }
     }
