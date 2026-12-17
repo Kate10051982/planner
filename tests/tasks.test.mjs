@@ -267,6 +267,78 @@ test('Пустая и недопустимая даты, отмена и пер�
   assert.deepEqual(await readCards(page), expected);
 });
 
+async function centerOf(locator) {
+  const box = await locator.boundingBox();
+  assert.ok(box, 'Элемент для жеста должен быть виден');
+  return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+}
+
+test('Перетаскивание мышью сохраняет задачу, а отмена и сброс вне дня ничего не меняют', async t => {
+  const moved = { ...oldTask, note: 'В офисе', time: '10:15', done: true };
+  const neighbor = { ...oldTask, id: 'neighbor', date: '2025-01-08', title: 'Задача среды' };
+  const page = await openPlanner(t, { stored: JSON.stringify([moved, neighbor]) });
+  const handle = page.locator('.task-card').filter({ hasText: moved.title }).locator('.task-drag-handle');
+  const target = page.locator('[aria-labelledby="day-2025-01-08"] .day-header');
+  await handle.scrollIntoViewIfNeeded();
+  const start = await centerOf(handle);
+  const end = await centerOf(target);
+  const original = await readCards(page);
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await readCards(page), original);
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(4, start.y, { steps: 5 });
+  await page.mouse.up();
+  assert.deepEqual(await readCards(page), original);
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.mouse.up();
+  const expected = [original[1], { ...original[0], date: neighbor.date }];
+  assert.deepEqual(await readCards(page), expected);
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(page), expected);
+});
+
+test('На телефоне касание позволяет перетащить задачу на день за пределами экрана', async t => {
+  const viewport = { width: 390, height: 670 };
+  const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true });
+  t.after(() => context.close());
+  await context.clock.setFixedTime(testDate);
+  const page = await openPlanner(t, { context, stored: JSON.stringify([oldTask]) });
+  const handle = page.locator('.task-drag-handle');
+  await handle.scrollIntoViewIfNeeded();
+  const start = await centerOf(handle);
+  const target = page.locator('[aria-labelledby="day-2025-01-10"]');
+  assert.ok((await target.boundingBox()).y >= viewport.height);
+  const device = await context.newCDPSession(page);
+  const touch = (type, point) => device.send('Input.dispatchTouchEvent', {
+    type, touchPoints: point ? [point] : []
+  });
+
+  await touch('touchStart', start);
+  await touch('touchMove', { x: start.x, y: viewport.height - 12 });
+  await page.waitForFunction(() => {
+    const day = document.querySelector('[aria-labelledby="day-2025-01-10"]').getBoundingClientRect();
+    return day.top + day.height / 2 < innerHeight - 100;
+  });
+  await touch('touchMove', await centerOf(target));
+  await touch('touchEnd');
+  const expected = [card(oldTask.title, { date: '2025-01-10' })];
+  assert.deepEqual(await readCards(page), expected);
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(page), expected);
+});
+
 async function tabTo(page, target) {
   for (let step = 0; step < 8; step += 1) {
     if (await target.evaluate(node => node === document.activeElement)) return;

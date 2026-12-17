@@ -41,6 +41,7 @@ let editing = false;
 let storageSession;
 let dialogAction;
 let midnightTimer;
+let taskDrag;
 
 function dateKey(date) {
   return date.toISOString().split('T')[0];
@@ -163,6 +164,7 @@ function saveTasks(list, errorTarget) {
 }
 
 window.addEventListener('pagehide', () => {
+  cancelTaskDrag();
   clearTimeout(midnightTimer);
   editing = false;
   storageSession?.release?.();
@@ -202,6 +204,7 @@ function scheduleTodayUpdate() {
 }
 
 function renderWeek() {
+  cancelTaskDrag();
   const sunday = addDays(monday, 6);
   weekRange.textContent = rangeFormat.formatRange(monday, sunday);
   previousWeek.disabled = dateKey(monday) === firstDate;
@@ -219,6 +222,7 @@ function renderWeek() {
 function renderDay(date) {
   const key = dateKey(date);
   const day = element('section', 'day');
+  day.dataset.date = key;
   const header = element('header', 'day-header');
   const weekday = weekdayFormat.format(date);
   const heading = element('h3', 'day-name', weekday[0].toUpperCase() + weekday.slice(1));
@@ -252,6 +256,7 @@ function renderDay(date) {
 
 function renderTask(task) {
   const card = element('li', task.done ? 'task-card is-done' : 'task-card');
+  const heading = element('div', 'task-heading');
   const checkLabel = element('label', 'task-check');
   const checkbox = element('input');
   checkbox.type = 'checkbox';
@@ -268,7 +273,9 @@ function renderTask(task) {
     }
   });
   checkLabel.append(checkbox, element('span', 'task-title', task.title));
-  card.append(checkLabel);
+  heading.append(checkLabel);
+  if (editing) heading.append(renderDragHandle(task, card));
+  card.append(heading);
   if (task.time) {
     const time = element('time', 'task-time', task.time);
     time.dateTime = task.time;
@@ -291,6 +298,106 @@ function renderTask(task) {
   }
   return card;
 }
+
+function renderDragHandle(task, card) {
+  const handle = element('span', 'task-drag-handle', '⠿');
+  handle.setAttribute('aria-hidden', 'true');
+  handle.title = 'Перетащить задачу на другой день';
+  handle.addEventListener('pointerdown', event => {
+    if (!editing || taskDrag || !event.isPrimary || event.button !== 0) return;
+    handle.setPointerCapture(event.pointerId);
+    taskDrag = {
+      task, card, handle, pointerId: event.pointerId,
+      startX: event.clientX, startY: event.clientY,
+      x: event.clientX, y: event.clientY
+    };
+  });
+  handle.addEventListener('pointermove', trackTaskDrag);
+  handle.addEventListener('pointerup', dropTask);
+  handle.addEventListener('pointercancel', cancelTaskDragForPointer);
+  handle.addEventListener('lostpointercapture', cancelTaskDragForPointer);
+  return handle;
+}
+
+function trackTaskDrag(event) {
+  const drag = taskDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  if (!drag.preview) {
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 6) return;
+    drag.preview = element('div', 'task-drag-preview', drag.task.title);
+    drag.preview.setAttribute('aria-hidden', 'true');
+    document.body.append(drag.preview);
+    drag.card.classList.add('is-dragging');
+    const [firstDay, secondDay] = week.children;
+    if (firstDay.offsetTop !== secondDay.offsetTop) {
+      drag.frame = requestAnimationFrame(scrollDuringTaskDrag);
+    }
+  }
+  const halfWidth = drag.preview.offsetWidth / 2;
+  const previewX = Math.max(halfWidth, Math.min(drag.x, document.documentElement.clientWidth - halfWidth));
+  drag.preview.style.left = previewX + 'px';
+  drag.preview.style.top = Math.max(drag.preview.offsetHeight + 8, drag.y - 12) + 'px';
+  updateDropDay(drag);
+}
+
+function findDropDay(x, y, task) {
+  const day = document.elementFromPoint(x, y)?.closest('.day');
+  if (day?.parentElement !== week || day.dataset.date === task.date || !isCalendarDate(day.dataset.date)) return null;
+  return day;
+}
+
+function updateDropDay(drag) {
+  const target = findDropDay(drag.x, drag.y, drag.task);
+  if (drag.target === target) return;
+  drag.target?.classList.remove('is-drop-target');
+  target?.classList.add('is-drop-target');
+  drag.target = target;
+}
+
+function scrollDuringTaskDrag() {
+  const drag = taskDrag;
+  if (!drag?.preview) return;
+  const height = window.innerHeight;
+  const edge = 72;
+  if (drag.x >= 0 && drag.x < document.documentElement.clientWidth && drag.y >= 0 && drag.y < height) {
+    const distance = Math.max(0, drag.y - (height - edge)) - Math.max(0, edge - drag.y);
+    if (distance) {
+      window.scrollBy(0, distance / 4);
+      updateDropDay(drag);
+    }
+  }
+  drag.frame = requestAnimationFrame(scrollDuringTaskDrag);
+}
+
+function dropTask(event) {
+  const drag = taskDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const target = drag.preview && findDropDay(event.clientX, event.clientY, drag.task);
+  cancelTaskDrag();
+  if (target && saveTasks(tasksAfterMove(drag.task, target.dataset.date), saveError)) renderWeek();
+}
+
+function cancelTaskDragForPointer(event) {
+  if (taskDrag?.pointerId === event.pointerId) cancelTaskDrag();
+}
+
+function cancelTaskDrag() {
+  const drag = taskDrag;
+  if (!drag) return;
+  taskDrag = undefined;
+  if (drag.frame !== undefined) cancelAnimationFrame(drag.frame);
+  drag.preview?.remove();
+  drag.target?.classList.remove('is-drop-target');
+  drag.card.classList.remove('is-dragging');
+  if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+}
+
+window.addEventListener('blur', cancelTaskDrag);
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape') cancelTaskDrag();
+});
 
 function openDialog({ title, context, actionLabel, fields, focus, onSubmit }) {
   dialogTitle.textContent = title;
@@ -372,10 +479,14 @@ function openMove(task) {
         dialog.close();
         return;
       }
-      const list = [...tasks.filter(item => item.id !== task.id), { ...task, date }];
+      const list = tasksAfterMove(task, date);
       finishTaskAction(list, 'move-' + task.id, mondayOf(new Date(date + 'T00:00:00Z')));
     }
   });
+}
+
+function tasksAfterMove(task, date) {
+  return [...tasks.filter(item => item.id !== task.id), { ...task, date }];
 }
 
 function confirmDelete(task) {

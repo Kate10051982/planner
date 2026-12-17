@@ -141,6 +141,7 @@ button:disabled { cursor: default; opacity: 0.58; }
 
 .day-number { color: var(--ink); font-size: 1.85rem; font-variant-numeric: tabular-nums; }
 .day[aria-current="date"] { border-color: var(--gold); background: #fff5ef; }
+.day.is-drop-target { box-shadow: inset 0 0 0 2px var(--rose); background: var(--rose-light); }
 .today-label { color: var(--rose-dark); font-size: 0.75rem; font-weight: 650; }
 
 .notice {
@@ -172,6 +173,43 @@ button:disabled { cursor: default; opacity: 0.58; }
 
 .task-card.is-done { background: #f7f0f0; }
 .is-done .task-title { color: var(--muted); text-decoration: line-through; }
+.task-card.is-dragging { opacity: 0.5; }
+
+.task-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.task-drag-handle {
+  display: grid;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  color: var(--rose-dark);
+  font-size: 1.25rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.is-dragging .task-drag-handle { cursor: grabbing; }
+
+.task-drag-preview {
+  position: fixed;
+  z-index: 1;
+  max-width: min(15rem, calc(100% - 1rem));
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--rose);
+  border-radius: 0.5rem;
+  background: var(--paper);
+  box-shadow: 0 0.35rem 1rem #38272926;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+}
 
 .task-check {
   display: flex;
@@ -259,4 +297,5 @@ dialog h2 { font-size: 1.8rem; }
   .week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .day { min-height: 17rem; }
   .task-actions button { min-height: 1.85rem; }
+  .task-drag-handle { min-width: 1.35rem; }
 }
