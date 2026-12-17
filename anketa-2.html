@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вторая анкета о планировщике</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #16322b;
+      background: #eef5f1;
+      line-height: 1.55;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+
+    main {
+      max-width: 46rem;
+      margin: 0 auto;
+      padding: clamp(1rem, 5vw, 3rem);
+    }
+
+    h1 {
+      font-size: clamp(1.85rem, 5vw, 2.8rem);
+      line-height: 1.12;
+      margin: 0 0 1rem;
+    }
+
+    header { margin-bottom: 1.75rem; }
+    p { margin: 0.5rem 0; }
+
+    fieldset {
+      min-width: 0;
+      margin: 0 0 1.25rem;
+      padding: 0.85rem 1rem 1rem;
+      border: 1px solid #aebfb6;
+      border-radius: 0.8rem;
+      background: #fff;
+    }
+
+    legend {
+      padding: 0 0.35rem;
+      font-weight: 700;
+    }
+
+    .option {
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      padding: 0.25rem 0;
+      cursor: pointer;
+    }
+
+    input[type="radio"] {
+      flex: none;
+      margin: 0;
+      accent-color: #175943;
+    }
+
+    .recommendation {
+      display: inline-block;
+      padding: 0 0.5rem;
+      border-radius: 1rem;
+      color: #17503e;
+      background: #e0f1e8;
+      font-size: 0.85rem;
+      font-weight: 650;
+    }
+
+    .comment-label {
+      display: block;
+      margin-top: 0.75rem;
+      font-size: 0.95rem;
+    }
+
+    textarea {
+      display: block;
+      width: 100%;
+      margin-top: 0.3rem;
+      padding: 0.55rem 0.65rem;
+      border: 1px solid #849b90;
+      border-radius: 0.4rem;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      resize: vertical;
+    }
+
+    button {
+      max-width: 100%;
+      padding: 0.7rem 1.15rem;
+      border: 0;
+      border-radius: 0.5rem;
+      background: #175943;
+      color: #fff;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { background: #114735; }
+    :focus-visible { outline: 3px solid #99551b; outline-offset: 3px; }
+    #storage-status { color: #405c51; }
+    #copy-status { min-height: 1.55em; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Вторая анкета о планировщике</h1>
+      <p>Выбери по одному варианту. Если нужен свой вариант или хочется что-то уточнить, напиши в комментарии.</p>
+      <p id="storage-status" role="status">Ответы сохраняются в этом браузере. После заполнения скопируй их кнопкой внизу и вставь в чат.</p>
+    </header>
+    <noscript><p>Включи JavaScript в браузере, чтобы заполнить анкету.</p></noscript>
+    <form id="survey" hidden>
+      <div id="questions"></div>
+      <button id="copy-button" type="button">Я ответил на всё</button>
+      <p id="copy-status" role="status"></p>
+      <div id="copy-result" hidden>
+        <label for="answers">Все ответы одним текстом</label>
+        <textarea id="answers" rows="8" readonly></textarea>
+      </div>
+    </form>
+  </main>
+  <script>
+    const questions = [
+      {
+            "id": "style",
+            "title": "Какой стиль оформления тебе ближе?",
+            "options": [
+                  "Светлый спокойный: белый фон, мягкие зелёные оттенки и скруглённые карточки",
+                  "Яркий и цветной: разные цвета дней, заметные кнопки",
+                  "Строгий и минималистичный: нейтральные оттенки и простые линии",
+                  "Тёмный: тёмный фон и светлый текст",
+                  "Свой вариант — опиши в комментарии"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "devices",
+            "title": "На каких устройствах будешь пользоваться планировщиком?",
+            "options": [
+                  "На компьютере и телефоне",
+                  "В основном на компьютере",
+                  "В основном на телефоне"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "layout",
+            "title": "Как показывать неделю на небольшом экране телефона?",
+            "options": [
+                  "Дни друг под другом вертикальным списком",
+                  "Дни рядом с горизонтальной прокруткой",
+                  "Показывать один выбранный день"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "move_date",
+            "title": "На какие даты должна переноситься задача через кнопку?",
+            "options": [
+                  "На любую дату, в том числе в другой неделе",
+                  "Только на дни открытой недели",
+                  "Свой вариант — опиши в комментарии"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "edit",
+            "title": "Нужно ли изменять название и заметку уже созданной задачи?",
+            "options": [
+                  "Да, редактировать оба поля",
+                  "Только название",
+                  "Нет, редактирование не нужно"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "remove",
+            "title": "Нужно ли удаление задач внутри планировщика?",
+            "options": [
+                  "Да, с подтверждением перед удалением",
+                  "Да, с возможностью отменить удаление",
+                  "Нет, удаление задач не нужно"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "done_move",
+            "title": "Можно ли переносить выполненную задачу?",
+            "options": [
+                  "Да, сохраняя отметку о выполнении",
+                  "Да, при переносе снимать отметку о выполнении",
+                  "Нет, сначала нужно снять отметку о выполнении"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "backup",
+            "title": "Нужна ли копия задач в отдельном файле для переноса или восстановления?",
+            "options": [
+                  "Пока не нужна",
+                  "Нужны сохранение в файл и восстановление из файла сразу",
+                  "Нужна позже"
+            ],
+            "recommended": 0
+      },
+      {
+            "id": "extras",
+            "title": "Нужны ли дополнительные функции в первой версии?",
+            "options": [
+                  "Нет, достаточно основных функций",
+                  "Нужны повторяющиеся задачи",
+                  "Нужны поиск или фильтры",
+                  "Нужны напоминания",
+                  "Другое — опиши в комментарии"
+            ],
+            "recommended": 0
+      }
+];
+
+    const storageKey = 'weekly-planner-survey-v2';
+    const form = document.querySelector('#survey');
+    const questionList = document.querySelector('#questions');
+    const storageStatus = document.querySelector('#storage-status');
+    const copyStatus = document.querySelector('#copy-status');
+    const copyResult = document.querySelector('#copy-result');
+    const answerBox = document.querySelector('#answers');
+    const copyButton = document.querySelector('#copy-button');
+
+    let savedAnswers = {};
+    let saved = false;
+    try {
+      savedAnswers = JSON.parse(localStorage.getItem(storageKey)) || {};
+      saved = true;
+    } catch {
+      updateStorageStatus();
+    }
+
+    function updateStorageStatus() {
+      storageStatus.textContent = saved
+        ? 'Ответы сохраняются в этом браузере. После заполнения скопируй их кнопкой внизу и вставь в чат.'
+        : 'Браузер не смог сохранить ответы. Скопируй их кнопкой внизу, прежде чем закрыть страницу.';
+    }
+
+    for (const question of questions) {
+      const fieldset = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = question.title;
+      fieldset.append(legend);
+
+      question.options.forEach((option, index) => {
+        const label = document.createElement('label');
+        label.className = 'option';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = question.id;
+        radio.value = String(index);
+        radio.checked = savedAnswers[question.id]?.choice === radio.value;
+
+        const caption = document.createElement('span');
+        caption.textContent = option;
+        if (index === question.recommended) {
+          const recommendation = document.createElement('span');
+          recommendation.className = 'recommendation';
+          recommendation.textContent = 'советую';
+          caption.append(' ', recommendation);
+        }
+        label.append(radio, caption);
+        fieldset.append(label);
+      });
+
+      const commentLabel = document.createElement('label');
+      commentLabel.className = 'comment-label';
+      commentLabel.textContent = 'Комментарий';
+      const comment = document.createElement('textarea');
+      comment.name = question.id + '-comment';
+      comment.rows = 2;
+      comment.value = savedAnswers[question.id]?.comment ?? '';
+      commentLabel.append(comment);
+      fieldset.append(commentLabel);
+      questionList.append(fieldset);
+    }
+
+    function readAnswers() {
+      const data = new FormData(form);
+      return Object.fromEntries(questions.map(({ id }) => [
+        id,
+        { choice: data.get(id), comment: data.get(id + '-comment') }
+      ]));
+    }
+
+    function formatAnswers(answers) {
+      const sections = questions.map(({ id, title, options }, index) => {
+        const { choice, comment } = answers[id];
+        const selected = choice === null ? 'Вариант не выбран' : options[Number(choice)];
+        const lines = [(index + 1) + '. ' + title, 'Ответ: ' + selected];
+        if (comment.trim()) lines.push('Комментарий: ' + comment.trim());
+        return lines.join('\n');
+      });
+      return ['Ответы на вторую анкету о планировщике', ...sections].join('\n\n');
+    }
+
+    form.addEventListener('input', () => {
+      const answers = readAnswers();
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(answers));
+        saved = true;
+      } catch {
+        saved = false;
+      }
+      updateStorageStatus();
+      copyStatus.textContent = '';
+      if (!copyResult.hidden) answerBox.value = formatAnswers(answers);
+    });
+
+    copyButton.addEventListener('click', async () => {
+      answerBox.value = formatAnswers(readAnswers());
+      copyResult.hidden = false;
+      copyStatus.textContent = '';
+      copyButton.disabled = true;
+      let copied;
+
+      try {
+        await navigator.clipboard.writeText(answerBox.value);
+        copied = true;
+      } catch {
+        answerBox.focus();
+        answerBox.select();
+        answerBox.setSelectionRange(0, answerBox.value.length);
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        }
+      } finally {
+        copyButton.textContent = 'Скопировать ещё раз';
+        copyButton.disabled = false;
+      }
+
+      if (copied) {
+        copyStatus.textContent = 'Ответы скопированы. Вставь их в чат.';
+      } else {
+        copyStatus.textContent = 'Скопируй выделенный текст вручную. На клавиатуре можно нажать Ctrl+C или ⌘C.';
+      }
+    });
+
+    form.hidden = false;
+  </script>
+</body>
+</html>
