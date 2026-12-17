@@ -13,7 +13,7 @@ const dialog = '#task-dialog';
 const confirm = '#dialog-confirm';
 const cancel = '#dialog-cancel';
 const oldTask = { id: 'old', date: '2025-01-06', title: 'Старая задача', note: '', done: false };
-const testDate = new Date('2025-01-08T12:00:00Z');
+const testDate = new Date('2025-01-06T12:00:00Z');
 const executablePath = process.env.PLANNER_BROWSER;
 const launchOptions = {
   ...(executablePath ? { executablePath } : { channel: 'chrome' }),
@@ -64,14 +64,20 @@ async function addTask(page, { title, note, time, day = firstDay }) {
   await page.locator(day).click();
   await page.locator('#task-title').fill(title);
   if (note !== undefined) await page.locator('#task-note').fill(note);
-  if (time !== undefined) await page.locator('#task-time').fill(time);
+  if (time !== undefined) await selectTime(page, time);
   await page.locator(confirm).click();
   await page.locator(dialog).waitFor({ state: 'hidden' });
 }
 
-function readCards(page) {
-  return page.locator('.task-card').evaluateAll(cards => cards.map(card => ({
-    date: card.closest('.day').querySelector('.day-date').dateTime,
+async function selectTime(page, time) {
+  const [hour, minute] = time.split(':');
+  await page.getByLabel('Часы').selectOption(hour);
+  if (hour && hour !== '24') await page.getByLabel('Минуты').selectOption(minute);
+}
+
+function readCards(scope) {
+  return scope.locator('.task-card').evaluateAll(cards => cards.map(card => ({
+    date: card.querySelector('.task-origin')?.dateTime ?? card.closest('.day').querySelector('.day-date').dateTime,
     title: card.querySelector('.task-title').textContent,
     note: card.querySelector('.task-note')?.textContent ?? '',
     time: card.querySelector('.task-time')?.textContent ?? '',
@@ -113,7 +119,7 @@ test('Редактирование и отметка сохраняют поря
   await addTask(page, { title: second.title });
   const edit = page.locator('#edit-old');
   await edit.click();
-  assert.equal(await page.locator('#task-time').inputValue(), '');
+  assert.equal(await page.getByLabel('Часы').inputValue(), '');
   await page.locator('#task-title').fill('Отменённое изменение');
   await page.locator(cancel).click();
   assert.deepEqual(await readCards(page), [card(oldTask.title), second]);
@@ -121,7 +127,7 @@ test('Редактирование и отметка сохраняют поря
   await edit.click();
   await page.locator('#task-title').fill('Обновлена');
   await page.locator('#task-note').fill('Новая заметка');
-  await page.locator('#task-time').fill('18:05');
+  await selectTime(page, '18:05');
   await page.locator(confirm).click();
   const updated = card('Обновлена', { note: 'Новая заметка', time: '18:05' });
   const checkbox = page.locator('#check-old');
@@ -131,7 +137,7 @@ test('Редактирование и отметка сохраняют поря
   assert.deepEqual(await readCards(page), [{ ...updated, done: true }, second]);
   await checkbox.uncheck();
   await edit.click();
-  await page.locator('#task-time').fill('');
+  await selectTime(page, '');
   await page.locator(confirm).click();
   await page.reload();
   await page.locator(`${firstDay}:enabled`).waitFor();
@@ -147,6 +153,26 @@ test('Редактирование и отметка сохраняют поря
   await page.reload();
   await page.locator(`${firstDay}:enabled`).waitFor();
   assert.deepEqual(await readCards(page), [second]);
+});
+
+test('Время выбирается из списков от 00:00 до 24:00 и сохраняется', async t => {
+  const page = await openPlanner(t);
+  await addTask(page, { title: 'Начало дня', time: '00:00' });
+  await page.locator(firstDay).click();
+  await page.locator('#task-title').fill('Конец дня');
+  await selectTime(page, '23:59');
+  await page.getByLabel('Часы').selectOption('24');
+  assert.ok(await page.getByLabel('Минуты').isDisabled());
+  assert.equal(await page.getByLabel('Минуты').inputValue(), '00');
+  await page.locator(confirm).click();
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(page), [
+    card('Начало дня', { time: '00:00' }),
+    card('Конец дня', { time: '24:00' })
+  ]);
+  await page.getByRole('button', { name: /Изменить.*Конец дня/ }).click();
+  assert.equal(await page.getByLabel('Часы').inputValue(), '24');
 });
 
 for (const { fault, stored, label } of [
@@ -339,6 +365,60 @@ test('На телефоне касание позволяет перетащит
   assert.deepEqual(await readCards(page), expected);
 });
 
+test('Невыполненные задачи видны над неделей и доступны для переноса только на сегодня или позже', async t => {
+  const context = await browser.newContext({ timezoneId: 'Europe/Moscow', viewport: { width: 1280, height: 1100 } });
+  t.after(() => context.close());
+  await context.clock.setFixedTime(new Date('2025-01-07T22:30:00Z'));
+  const earlier = { ...oldTask, id: 'earlier', date: '2025-01-03', title: 'Прошлая неделя' };
+  const complete = { ...oldTask, id: 'complete', title: 'Выполнена раньше', done: true };
+  const page = await openPlanner(t, { context, stored: JSON.stringify([oldTask, earlier, complete]) });
+  const overdue = page.getByRole('region', { name: 'Невыполненные задачи' });
+  const week = page.locator('#week');
+  const original = [card(earlier.title, { date: earlier.date }), card(oldTask.title)];
+  assert.deepEqual(await readCards(overdue), original);
+  assert.deepEqual(await readCards(week), [card(complete.title, { done: true })]);
+
+  await page.locator('#move-earlier').click();
+  const date = page.getByLabel('Новая дата');
+  assert.equal(await date.inputValue(), '2025-01-08');
+  await date.fill('2025-01-07');
+  await page.locator(confirm).click();
+  assert.ok(await page.locator(dialog).isVisible());
+  assert.ok(await page.locator('#dialog-error').isVisible());
+  assert.deepEqual(await readCards(overdue), original);
+  await date.fill('2025-01-08');
+  await page.locator(confirm).click();
+  assert.deepEqual(await readCards(overdue), [original[1]]);
+
+  const handle = overdue.locator('.task-drag-handle');
+  const start = await centerOf(handle);
+  const yesterday = await centerOf(page.locator('#day-2025-01-07'));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(yesterday.x, yesterday.y, { steps: 5 });
+  await page.mouse.up();
+  assert.ok(await page.locator('#save-error').isVisible());
+  assert.deepEqual(await readCards(overdue), [original[1]]);
+
+  const nextStart = await centerOf(handle);
+  const future = await centerOf(page.locator('#day-2025-01-10'));
+  await page.mouse.move(nextStart.x, nextStart.y);
+  await page.mouse.down();
+  await page.mouse.move(future.x, future.y, { steps: 5 });
+  await page.mouse.up();
+  assert.ok(await overdue.isHidden());
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(week), [
+    card(complete.title, { done: true }),
+    card(earlier.title, { date: '2025-01-08' }),
+    card(oldTask.title, { date: '2025-01-10' })
+  ]);
+  await context.clock.setFixedTime(new Date('2025-01-08T22:30:00Z'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.deepEqual(await readCards(overdue), [card(earlier.title, { date: '2025-01-08' })]);
+});
+
 async function tabTo(page, target) {
   for (let step = 0; step < 8; step += 1) {
     if (await target.evaluate(node => node === document.activeElement)) return;
@@ -353,7 +433,7 @@ test('Задачу можно создать и перенести с клави
   const title = page.getByRole('textbox', { name: 'Название' });
   assert.ok(await title.evaluate(input => input === document.activeElement));
   await page.keyboard.type('Keyboard task');
-  await tabTo(page, page.getByLabel(/Время/));
+  await tabTo(page, page.getByLabel('Часы'));
   await tabTo(page, page.getByRole('textbox', { name: /Заметка/ }));
   await page.getByRole('button', { name: 'Сохранить' }).press('Enter');
   await page.getByRole('button', { name: /Перенести.*Keyboard task/ }).press('Enter');

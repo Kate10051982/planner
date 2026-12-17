@@ -16,6 +16,13 @@
   </header>
 
   <main class="planner">
+    <p id="storage-status" class="notice" role="status" hidden></p>
+    <p id="save-error" class="notice error" role="alert" hidden></p>
+    <section id="overdue-tasks" class="overdue-tasks" aria-labelledby="overdue-title" hidden>
+      <h2 id="overdue-title">Невыполненные задачи</h2>
+      <ul id="overdue-list" class="task-list overdue-list"></ul>
+    </section>
+
     <div class="week-header">
       <h2 id="week-range" aria-live="polite"></h2>
       <nav class="week-navigation" aria-label="Навигация по неделям">
@@ -25,8 +32,6 @@
       </nav>
     </div>
 
-    <p id="storage-status" class="notice" role="status" hidden></p>
-    <p id="save-error" class="notice error" role="alert" hidden></p>
     <div id="week" class="week" aria-labelledby="week-range"></div>
     <noscript><p class="notice">Включи JavaScript, чтобы пользоваться планировщиком.</p></noscript>
   </main>
@@ -38,14 +43,27 @@
       <div id="task-fields" class="dialog-fields" hidden>
         <label for="task-title">Название</label>
         <input id="task-title" type="text" required aria-describedby="dialog-error">
-        <label for="task-time">Время <span class="optional">(по желанию)</span></label>
-        <input id="task-time" type="time" step="60" aria-describedby="dialog-error">
+        <fieldset class="time-fields">
+          <legend>Время <span class="optional">(по желанию)</span></legend>
+          <div class="time-choices">
+            <div>
+              <label for="task-hour">Часы</label>
+              <select id="task-hour">
+                <option value="">Без времени</option>
+              </select>
+            </div>
+            <div>
+              <label for="task-minute">Минуты</label>
+              <select id="task-minute" disabled></select>
+            </div>
+          </div>
+        </fieldset>
         <label for="task-note">Заметка <span class="optional">(по желанию)</span></label>
         <textarea id="task-note" rows="4"></textarea>
       </div>
       <div id="move-fields" class="dialog-fields" hidden>
         <label for="move-date">Новая дата</label>
-        <input id="move-date" type="date" min="0001-01-01" max="9999-12-31" required aria-describedby="dialog-error">
+        <input id="move-date" type="date" max="9999-12-31" required aria-describedby="dialog-error">
         <button id="open-date-picker" type="button" hidden>Открыть календарь</button>
       </div>
       <p id="dialog-error" class="error" role="alert" hidden></p>

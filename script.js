@@ -7,13 +7,16 @@ const currentWeek = document.querySelector('#current-week');
 const nextWeek = document.querySelector('#next-week');
 const storageStatus = document.querySelector('#storage-status');
 const saveError = document.querySelector('#save-error');
+const overdue = document.querySelector('#overdue-tasks');
+const overdueList = document.querySelector('#overdue-list');
 const dialog = document.querySelector('#task-dialog');
 const form = document.querySelector('#task-form');
 const dialogTitle = document.querySelector('#dialog-title');
 const dialogContext = document.querySelector('#dialog-context');
 const taskFields = document.querySelector('#task-fields');
 const titleInput = document.querySelector('#task-title');
-const timeInput = document.querySelector('#task-time');
+const hourSelect = document.querySelector('#task-hour');
+const minuteSelect = document.querySelector('#task-minute');
 const noteInput = document.querySelector('#task-note');
 const moveFields = document.querySelector('#move-fields');
 const moveDate = document.querySelector('#move-date');
@@ -35,6 +38,7 @@ const writeError = 'Не удалось сохранить изменение. �
 const busyMessage = 'Планировщик редактируется в другой вкладке. Закрой её и обнови эту страницу.';
 const unsupportedLock = 'Блокировка редактирования (Web Locks) недоступна в этом браузере или режиме открытия. Задачи можно просматривать. Для редактирования открой планировщик в поддерживаемом браузере.';
 const lockRequestError = 'Не удалось получить блокировку редактирования. Задачи можно просматривать. Обнови страницу, чтобы повторить попытку.';
+const pastMoveError = 'Задачу можно перенести только на сегодня или на будущую дату.';
 
 let tasks = [];
 let editing = false;
@@ -42,6 +46,7 @@ let storageSession;
 let dialogAction;
 let midnightTimer;
 let taskDrag;
+let renderedToday;
 
 function dateKey(date) {
   return date.toISOString().split('T')[0];
@@ -55,7 +60,7 @@ function isCalendarDate(value) {
 }
 
 function isTaskTime(value) {
-  return typeof value === 'string' && (value === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
+  return typeof value === 'string' && (value === '' || /^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(value));
 }
 
 function getToday(now = new Date()) {
@@ -183,8 +188,7 @@ document.addEventListener('visibilitychange', () => {
 
 let monday = mondayOf(getToday());
 
-function updateTodayMarker(now) {
-  const today = dateKey(getToday(now));
+function updateTodayMarker(today) {
   for (const day of week.children) {
     const isToday = day.querySelector('.day-date').dateTime === today;
     if (isToday) day.setAttribute('aria-current', 'date');
@@ -196,7 +200,16 @@ function updateTodayMarker(now) {
 function scheduleTodayUpdate() {
   clearTimeout(midnightTimer);
   const now = new Date();
-  updateTodayMarker(now);
+  const today = dateKey(getToday(now));
+  moveDate.min = today;
+  if (today !== renderedToday && tasks.some(task => isOverdue(task, today) !== isOverdue(task, renderedToday))) {
+    const focusedId = document.activeElement?.id;
+    renderWeek();
+    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+  } else {
+    updateTodayMarker(today);
+    renderedToday = today;
+  }
 
   const midnight = new Date(now);
   midnight.setHours(24, 0, 0, 0);
@@ -205,6 +218,8 @@ function scheduleTodayUpdate() {
 
 function renderWeek() {
   cancelTaskDrag();
+  const today = dateKey(getToday());
+  renderedToday = today;
   const sunday = addDays(monday, 6);
   weekRange.textContent = rangeFormat.formatRange(monday, sunday);
   previousWeek.disabled = dateKey(monday) === firstDate;
@@ -213,13 +228,25 @@ function renderWeek() {
   const days = [];
   for (let offset = 0; offset < 7; offset += 1) {
     const date = addDays(monday, offset);
-    days.push(renderDay(date));
+    days.push(renderDay(date, today));
   }
+  renderOverdue(today);
   week.replaceChildren(...days);
-  updateTodayMarker();
+  updateTodayMarker(today);
 }
 
-function renderDay(date) {
+function isOverdue(task, today) {
+  return !task.done && task.date < today;
+}
+
+function renderOverdue(today) {
+  const pending = tasks.filter(task => isOverdue(task, today))
+    .sort((first, second) => first.date.localeCompare(second.date));
+  overdueList.replaceChildren(...pending.map(task => renderTask(task, true)));
+  overdue.hidden = pending.length === 0;
+}
+
+function renderDay(date, today) {
   const key = dateKey(date);
   const day = element('section', 'day');
   day.dataset.date = key;
@@ -240,10 +267,10 @@ function renderDay(date) {
   header.append(heading, dayDate, todayLabel);
   day.append(header);
 
-  const dayTasks = tasks.filter(task => task.date === key);
+  const dayTasks = tasks.filter(task => task.date === key && !isOverdue(task, today));
   if (dayTasks.length) {
     const list = element('ul', 'task-list');
-    list.append(...dayTasks.map(renderTask));
+    list.append(...dayTasks.map(task => renderTask(task)));
     day.append(list);
   }
   const add = button('+ Добавить', 'add-task', () => openEditor(key));
@@ -254,7 +281,7 @@ function renderDay(date) {
   return day;
 }
 
-function renderTask(task) {
+function renderTask(task, showOrigin = false) {
   const card = element('li', task.done ? 'task-card is-done' : 'task-card');
   const heading = element('div', 'task-heading');
   const checkLabel = element('label', 'task-check');
@@ -267,7 +294,7 @@ function renderTask(task) {
     const updated = tasks.map(item => item.id === task.id ? { ...item, done: checkbox.checked } : item);
     if (saveTasks(updated, saveError)) {
       renderWeek();
-      document.getElementById(checkbox.id)?.focus();
+      focusAfterTaskChange(checkbox.id);
     } else {
       checkbox.checked = task.done;
     }
@@ -276,9 +303,16 @@ function renderTask(task) {
   heading.append(checkLabel);
   if (editing) heading.append(renderDragHandle(task, card));
   card.append(heading);
+  if (showOrigin) {
+    const origin = element('time', 'task-origin', rangeFormat.format(new Date(task.date + 'T00:00:00Z')));
+    origin.dateTime = task.date;
+    card.append(origin);
+  }
   if (task.time) {
-    const time = element('time', 'task-time', task.time);
-    time.dateTime = task.time;
+    const time = task.time === '24:00'
+      ? element('span', 'task-time', task.time)
+      : element('time', 'task-time', task.time);
+    if (time.tagName === 'TIME') time.dateTime = task.time;
     card.append(time);
   }
   if (task.note.trim()) card.append(element('p', 'task-note', task.note));
@@ -331,7 +365,7 @@ function trackTaskDrag(event) {
     document.body.append(drag.preview);
     drag.card.classList.add('is-dragging');
     const [firstDay, secondDay] = week.children;
-    if (firstDay.offsetTop !== secondDay.offsetTop) {
+    if (overdue.contains(drag.card) || firstDay.offsetTop !== secondDay.offsetTop) {
       drag.frame = requestAnimationFrame(scrollDuringTaskDrag);
     }
   }
@@ -349,7 +383,8 @@ function findDropDay(x, y, task) {
 }
 
 function updateDropDay(drag) {
-  const target = findDropDay(drag.x, drag.y, drag.task);
+  const day = findDropDay(drag.x, drag.y, drag.task);
+  const target = day && !isPastDate(day.dataset.date) ? day : null;
   if (drag.target === target) return;
   drag.target?.classList.remove('is-drop-target');
   target?.classList.add('is-drop-target');
@@ -376,7 +411,13 @@ function dropTask(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   const target = drag.preview && findDropDay(event.clientX, event.clientY, drag.task);
   cancelTaskDrag();
-  if (target && saveTasks(tasksAfterMove(drag.task, target.dataset.date), saveError)) renderWeek();
+  if (!target) return;
+  const date = target.dataset.date;
+  if (isPastDate(date)) {
+    showMessage(saveError, pastMoveError);
+    return;
+  }
+  if (saveTasks(tasksAfterMove(drag.task, date), saveError)) renderWeek();
 }
 
 function cancelTaskDragForPointer(event) {
@@ -404,7 +445,6 @@ function openDialog({ title, context, actionLabel, fields, focus, onSubmit }) {
   showMessage(dialogContext, context);
   showMessage(dialogError, '');
   titleInput.removeAttribute('aria-invalid');
-  timeInput.removeAttribute('aria-invalid');
   moveDate.removeAttribute('aria-invalid');
   taskFields.hidden = fields !== taskFields;
   moveFields.hidden = fields !== moveFields;
@@ -425,12 +465,19 @@ function finishTaskAction(list, focusId, weekStart = monday) {
   dialog.close();
   monday = weekStart;
   renderWeek();
-  document.getElementById(focusId)?.focus();
+  focusAfterTaskChange(focusId);
+}
+
+function focusAfterTaskChange(id) {
+  (document.getElementById(id) ?? currentWeek).focus();
 }
 
 function openEditor(date, task) {
   titleInput.value = task?.title ?? '';
-  timeInput.value = task?.time ?? '';
+  const [hour, minute = '00'] = (task?.time ?? '').split(':');
+  hourSelect.value = hour;
+  minuteSelect.value = minute;
+  updateTimeMinutes();
   noteInput.value = task?.note ?? '';
   openDialog({
     title: task ? 'Изменить задачу' : 'Добавить задачу',
@@ -444,11 +491,7 @@ function openEditor(date, task) {
         showFieldError(titleInput, 'Введи название задачи.');
         return;
       }
-      const time = timeInput.value;
-      if (!timeInput.validity.valid || !isTaskTime(time)) {
-        showFieldError(timeInput, 'Укажи корректное время или оставь поле пустым.');
-        return;
-      }
+      const time = hourSelect.value ? hourSelect.value + ':' + minuteSelect.value : '';
       const note = noteInput.value;
       if (task) {
         const list = tasks.map(item => item.id === task.id ? { ...item, title, time, note } : item);
@@ -461,8 +504,25 @@ function openEditor(date, task) {
   });
 }
 
+function fillNumberOptions(select, maximum) {
+  for (let number = 0; number <= maximum; number += 1) {
+    const value = String(number).padStart(2, '0');
+    select.add(new Option(value, value));
+  }
+}
+
+function updateTimeMinutes() {
+  minuteSelect.disabled = hourSelect.value === '' || hourSelect.value === '24';
+  if (minuteSelect.disabled) minuteSelect.value = '00';
+}
+
+function isPastDate(date) {
+  return date < dateKey(getToday());
+}
+
 function openMove(task) {
-  moveDate.value = task.date;
+  moveDate.min = dateKey(getToday());
+  moveDate.value = task.date < moveDate.min ? moveDate.min : task.date;
   openDialog({
     title: 'Перенести задачу',
     context: '«' + task.title + '»',
@@ -471,8 +531,12 @@ function openMove(task) {
     focus: moveDate,
     onSubmit() {
       const date = moveDate.value;
-      if (!moveDate.validity.valid || !isCalendarDate(date)) {
+      if (!isCalendarDate(date)) {
         showFieldError(moveDate, 'Выбери корректную дату.');
+        return;
+      }
+      if (isPastDate(date)) {
+        showFieldError(moveDate, pastMoveError);
         return;
       }
       if (date === task.date) {
@@ -500,6 +564,10 @@ function confirmDelete(task) {
     }
   });
 }
+
+fillNumberOptions(hourSelect, 24);
+fillNumberOptions(minuteSelect, 59);
+hourSelect.addEventListener('change', updateTimeMinutes);
 
 cancelButton.addEventListener('click', () => dialog.close());
 if (typeof moveDate.showPicker === 'function') {
