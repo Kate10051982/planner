@@ -20,6 +20,8 @@ const minuteSelect = document.querySelector('#task-minute');
 const noteInput = document.querySelector('#task-note');
 const moveFields = document.querySelector('#move-fields');
 const moveDate = document.querySelector('#move-date');
+const moveHour = document.querySelector('#move-hour');
+const moveMinute = document.querySelector('#move-minute');
 const openDatePicker = document.querySelector('#open-date-picker');
 const dialogError = document.querySelector('#dialog-error');
 const cancelButton = document.querySelector('#dialog-cancel');
@@ -511,9 +513,9 @@ function fillNumberOptions(select, maximum) {
   }
 }
 
-function updateTimeMinutes() {
-  minuteSelect.disabled = hourSelect.value === '' || hourSelect.value === '24';
-  if (minuteSelect.disabled) minuteSelect.value = '00';
+function updateTimeMinutes(hours = hourSelect, minutes = minuteSelect) {
+  minutes.disabled = hours.value === '' || hours.value === '24';
+  if (minutes.disabled) minutes.value = '00';
 }
 
 function isPastDate(date) {
@@ -523,6 +525,10 @@ function isPastDate(date) {
 function openMove(task) {
   moveDate.min = dateKey(getToday());
   moveDate.value = task.date < moveDate.min ? moveDate.min : task.date;
+  const [hour, minute = '00'] = (task.time ?? '').split(':');
+  moveHour.value = hour;
+  moveMinute.value = minute;
+  updateTimeMinutes(moveHour, moveMinute);
   openDialog({
     title: 'Перенести задачу',
     context: '«' + task.title + '»',
@@ -539,11 +545,14 @@ function openMove(task) {
         showFieldError(moveDate, pastMoveError);
         return;
       }
-      if (date === task.date) {
+      const time = moveHour.value ? moveHour.value + ':' + moveMinute.value : '';
+      if (date === task.date && time === (task.time ?? '')) {
         dialog.close();
         return;
       }
-      const list = tasksAfterMove(task, date);
+      const list = date === task.date
+        ? tasks.map(item => item.id === task.id ? { ...item, time } : item)
+        : tasksAfterMove({ ...task, time }, date);
       finishTaskAction(list, 'move-' + task.id, mondayOf(new Date(date + 'T00:00:00Z')));
     }
   });
@@ -567,7 +576,10 @@ function confirmDelete(task) {
 
 fillNumberOptions(hourSelect, 24);
 fillNumberOptions(minuteSelect, 59);
-hourSelect.addEventListener('change', updateTimeMinutes);
+fillNumberOptions(moveHour, 24);
+fillNumberOptions(moveMinute, 59);
+hourSelect.addEventListener('change', () => updateTimeMinutes());
+moveHour.addEventListener('change', () => updateTimeMinutes(moveHour, moveMinute));
 
 cancelButton.addEventListener('click', () => dialog.close());
 if (typeof moveDate.showPicker === 'function') {

@@ -65,6 +65,19 @@
         <label for="move-date">Новая дата</label>
         <input id="move-date" type="date" max="9999-12-31" required aria-describedby="dialog-error">
         <button id="open-date-picker" type="button" hidden>Открыть календарь</button>
+        <fieldset class="time-fields">
+          <legend>Время <span class="optional">(по желанию)</span></legend>
+          <div class="time-choices">
+            <div>
+              <label for="move-hour">Часы</label>
+              <select id="move-hour"><option value="">Без времени</option></select>
+            </div>
+            <div>
+              <label for="move-minute">Минуты</label>
+              <select id="move-minute" disabled></select>
+            </div>
+          </div>
+        </fieldset>
       </div>
       <p id="dialog-error" class="error" role="alert" hidden></p>
       <div class="dialog-actions">

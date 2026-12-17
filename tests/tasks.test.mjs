@@ -71,8 +71,8 @@ async function addTask(page, { title, note, time, day = firstDay }) {
 
 async function selectTime(page, time) {
   const [hour, minute] = time.split(':');
-  await page.getByLabel('Часы').selectOption(hour);
-  if (hour && hour !== '24') await page.getByLabel('Минуты').selectOption(minute);
+  await page.locator('#task-fields').getByLabel('Часы').selectOption(hour);
+  if (hour && hour !== '24') await page.locator('#task-fields').getByLabel('Минуты').selectOption(minute);
 }
 
 function readCards(scope) {
@@ -119,7 +119,7 @@ test('Редактирование и отметка сохраняют поря
   await addTask(page, { title: second.title });
   const edit = page.locator('#edit-old');
   await edit.click();
-  assert.equal(await page.getByLabel('Часы').inputValue(), '');
+  assert.equal(await page.locator('#task-fields').getByLabel('Часы').inputValue(), '');
   await page.locator('#task-title').fill('Отменённое изменение');
   await page.locator(cancel).click();
   assert.deepEqual(await readCards(page), [card(oldTask.title), second]);
@@ -161,9 +161,9 @@ test('Время выбирается из списков от 00:00 до 24:00 
   await page.locator(firstDay).click();
   await page.locator('#task-title').fill('Конец дня');
   await selectTime(page, '23:59');
-  await page.getByLabel('Часы').selectOption('24');
-  assert.ok(await page.getByLabel('Минуты').isDisabled());
-  assert.equal(await page.getByLabel('Минуты').inputValue(), '00');
+  await page.locator('#task-fields').getByLabel('Часы').selectOption('24');
+  assert.ok(await page.locator('#task-fields').getByLabel('Минуты').isDisabled());
+  assert.equal(await page.locator('#task-fields').getByLabel('Минуты').inputValue(), '00');
   await page.locator(confirm).click();
   await page.reload();
   await page.locator(`${firstDay}:enabled`).waitFor();
@@ -172,7 +172,7 @@ test('Время выбирается из списков от 00:00 до 24:00 
     card('Конец дня', { time: '24:00' })
   ]);
   await page.getByRole('button', { name: /Изменить.*Конец дня/ }).click();
-  assert.equal(await page.getByLabel('Часы').inputValue(), '24');
+  assert.equal(await page.locator('#task-fields').getByLabel('Часы').inputValue(), '24');
 });
 
 for (const { fault, stored, label } of [
@@ -269,6 +269,41 @@ test('Перенос сохраняет данные задачи и добав�
   assert.deepEqual(await readCards(page), [remaining, nearby]);
   await page.locator('#next-week').click();
   assert.deepEqual(await readCards(page), expected);
+});
+
+test('Время можно выбрать при переносе, изменить на той же дате и убрать', async t => {
+  const page = await openPlanner(t);
+  await addTask(page, { title: 'Первая', time: '09:15', note: 'Заметка' });
+  await addTask(page, { title: 'Вторая' });
+  const move = page.getByRole('button', { name: /Перенести.*Первая/ });
+  const hour = page.locator('#move-hour');
+  const minute = page.locator('#move-minute');
+  const date = page.getByLabel('Новая дата');
+  await move.click();
+  assert.equal(await hour.inputValue(), '09');
+  assert.equal(await minute.inputValue(), '15');
+  await hour.selectOption('11');
+  await minute.selectOption('45');
+  await page.locator(cancel).click();
+  assert.deepEqual(await readCards(page), [card('Первая', { time: '09:15', note: 'Заметка' }), card('Вторая')]);
+  await move.click();
+  await hour.selectOption('24');
+  assert.equal(await minute.inputValue(), '00');
+  assert.ok(await minute.isDisabled());
+  await page.locator(confirm).click();
+  assert.deepEqual(await readCards(page), [card('Первая', { time: '24:00', note: 'Заметка' }), card('Вторая')]);
+  await move.click();
+  await date.fill('2025-01-08');
+  await hour.selectOption('12');
+  await minute.selectOption('30');
+  await page.locator(confirm).click();
+  await page.reload();
+  await page.locator(`${firstDay}:enabled`).waitFor();
+  assert.deepEqual(await readCards(page), [card('Вторая'), card('Первая', { date: '2025-01-08', time: '12:30', note: 'Заметка' })]);
+  await move.click();
+  await hour.selectOption('');
+  await page.locator(confirm).click();
+  assert.deepEqual(await readCards(page), [card('Вторая'), card('Первая', { date: '2025-01-08', note: 'Заметка' })]);
 });
 
 test('Пустая и недопустимая даты, отмена и перенос на ту же дату не меняют задачи', async t => {
@@ -433,7 +468,7 @@ test('Задачу можно создать и перенести с клави
   const title = page.getByRole('textbox', { name: 'Название' });
   assert.ok(await title.evaluate(input => input === document.activeElement));
   await page.keyboard.type('Keyboard task');
-  await tabTo(page, page.getByLabel('Часы'));
+  await tabTo(page, page.locator('#task-fields').getByLabel('Часы'));
   await tabTo(page, page.getByRole('textbox', { name: /Заметка/ }));
   await page.getByRole('button', { name: 'Сохранить' }).press('Enter');
   await page.getByRole('button', { name: /Перенести.*Keyboard task/ }).press('Enter');
